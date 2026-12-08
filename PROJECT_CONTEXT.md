@@ -4,6 +4,26 @@
 
 Tento soubor je mapa projektu k 11. 11. 2026. Starší projekt `C:\Titulky_4_PC_RTX` je jiný program. Odtud se převzalo jen čtení a přepínání zvuku.
 
+## Výběr modelu v nabídce kolečka (pro slabší PC)
+
+Nabídka má dvě nové sekce, přepínají se za běhu, bez restartu:
+
+- **Překlad**: `NLLB (vše)` = NLLB-200, všech 8 jazyků, nejtěžší (výchozí jako dosud). `Lehký EN→CZ` = Helsinki-NLP/opus-mt-en-cs, jen angličtina→čeština, ~75M parametrů, na CPU desítky ms až 0,3 s/věta. Při lehkém překladu projde jiný jazyk bez překladu (zůstane v originále).
+- **Přepis hovoru**: `Auto` = dnešní chování podle hardwarového profilu (large-v3 na GPU, small na CPU). Jinak si uživatel vybere velikost: `large-v3`, `small`, `base`, `tiny`; zařízení (GPU/CPU) se detekuje automaticky. Dosud nestáhlá velikost se stáhne při prvním přepnutí. Opakující se věty se hlídají jen v okně posledních TŘÍ vět (stejná věta uvnitř okna se zahodí, po třech jiných větách se znovu propustí).
+- **Zpoždění zobrazení (hold)**: platí jen pro TŘÍŘÁDKOVÉ věty a jen když je Délka konverzace aspoň 5 s — dokud třířádková věta na obrazovce drží méně než `_min_hold_s` (momentálně 2,5 s, user si ho nastavuje), nová věta počká. Jednořádkové a dvouřádkové se zobrazují okamžitě bez zpoždění. Počet řádků se měří z canvasu (přesně, jak se kreslí). Při hromadění krátkých vět se zobrazí jen nejnovější, takže se zpoždění nakupovat nemůže.
+- **Výška okna roste dynamicky**: výchozí rezerva jsou 3 řádky; když se věta rozbalí na více řádků, okno doroste nahoru (nikdy se nesmrštívá). Okno je průhledné (color key) a click-through (`WS_EX_TRANSPARENT`), takže růst je neviditelný a neprotří klikání. Spodní hrana zůstává přilepená → titulek, kolečko i nabídka se na obrazovce neposunou.
+
+Lehký překlad vyžaduje `sentencepiece` (přidáno do requirements.txt; MarianTokenizer v transformers 5.x ho potřebuje).
+
+## Diagnostika běhu (který model, proč se překlad zastaví)
+
+- **Stádek v nabídce kolečka** (nahoře, šedým písmem): `Překlad: … · Whisper: …`. Ukazuje, který překladový backend a jakou velikost Whisper má právě na věty. Obnovuje se každé 2 s, takže po přepnutí v nabídce vidíš, co skutečně běží.
+- **Soubor `titulky.log`** vedle `spustit.bat` (v kořeni projektu): sem se kromě konzole zapisují všechny `WARNING`/`ERROR`. Konzole se po startu minimalizuje, takže log je jediné trvalé证据, co se v programu děje.
+- **Překlad nad 2 s** se loguje jako `Překlad trval X,X s (backend): …`. Pokud se překlad „zastaví" právě u dlouhé/opakované věty, uvidíš tu, že generování zabralo sekundy (NLLB na CPU u dlouhého vstupu umí zpomalit; `maybe_reset` maže dočasný stav po 300 s).
+- **Důvody, proč se něco nepřeloží**, jsou v logu pojmenované: `Přeskočeno opakování` (deduplikace `RecentCaptions` — stejný text projde jen poprvé), `Přeskočen přelud přepisu` (Whisper halucinace/ticha), `Překlad zůstal v originále` (echo check), `Překlad selhal`, `Přepis selhal`.
+
+Když uživatel hlásí „po určité době se překlad zastaví a přeloží se až jiná věta", první krok je otevřít `titulky.log` a podílet se, který z těchto záznamů v tom čase přibývá — podle toho teprve zasahovat (deduplikace, reset kontextu, nebo výkon překladu), neměnit naslepo.
+
 ## Spuštění
 
 ```
@@ -23,14 +43,18 @@ Po úspěšném startu se terminál minimalizuje. Obnoví se z hlavního panelu.
 
 ## Počítače a instalace
 
-`rozpoznat.ps1` vypíše popis na stderr a na stdout jen jedno slovo profilu. Dávka smí číst jen to slovo. Názvy karet obsahují závorky a `|` a v bloku `for (...)` dávku rozbijí.
+`rozpoznat.ps1` vypíše popis na stderr a na stdout jeden řádek `PROFIL RAM_GB` (dva tokeny). Dávka čte oba tokeny (`tokens=1,2`). Názvy karet obsahují závorky a `|` a v bloku `for (...)` dávku rozbijí.
+
+Do profilu INTEL_AI se dnes dostane jen skutečné AI zařízení: NPU se hledá patternem s word boundary (`\bNPU\b`, `AI Boost`, `Neural Processing/Compute`, `Ryzen AI`, `AI Engine`) přes `Get-PnpDevice -PresentOnly` (jen aktuální zařízení, ne ghostky) a Arc jen jako `Arc(TM)`/`Arc Ačíslo`/`Intel(R) Arc. Dřívější holý substring `NPU|Neural` lgal na starých Intel PC a zbytečně táhl OpenVINO.
 
 | Profil | Kdy | Co se instaluje | Přepis |
 |---|---|---|---|
 | NVIDIA | v názvu karty je NVIDIA, i když je v počítači i Intel grafika | `requirements.txt` a `requirements-cuda.txt` | large-v3, CUDA float16, jinak int8 |
 | AMD | Radeon nebo AMD a žádná NVIDIA | `requirements.txt` a `requirements-amd.txt`, wheel ctranslate2 s ROCm | large-v3, ROCm float16, jinak int8_float16 |
-| INTEL_AI | Nova Lake, Arc nebo NPU a žádná NVIDIA ani Radeon | jen `requirements.txt` | small, CPU int8 |
+| INTEL_AI | Nova Lake, Intel Arc (TM)/A-série nebo skutečné NPU zařízení a žádná NVIDIA ani Radeon | `requirements.txt` + `requirements-intel.txt` (OpenVINO) | large-v3 int8 přes OpenVINO; při selhání fallback CPU small |
 | INTEL | ostatní, včetně běžného Intelu s 32 GB RAM | jen `requirements.txt` | small, CPU int8 |
+
+RAM: dávka varuje, když má stroj méně než 12 GB („drive lehké modely"). Cesta CPU (whisper small int8 ~0,5 GB + NLLB 600M fp32 ~2,4 GB + torch ~1 GB) zabere ~4–6 GB, takže 16 GB RAM je v pohodě i na starším Intelu; na 8 GB juste běží, ale vyhnat se CPU large-v3.
 
 Ověřený stroj: Intel i7-12700K, Intel UHD 770, RTX 3090, 128 GB RAM. Profil je NVIDIA.
 

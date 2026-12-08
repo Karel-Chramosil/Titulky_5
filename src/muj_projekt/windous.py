@@ -36,7 +36,9 @@ from .config import (
     MODELS_DIR,
     NLLB_SOURCES,
     NLLB_TARGET,
+    OPUS_REPO,
     ORIGINAL_SRT_PATH,
+    PROJECT_ROOT,
     SRT_PATH,
     TARGET_RATE,
     WHISPER_MODEL,
@@ -227,6 +229,9 @@ class Translator:
         import torch
         from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._backend = "nllb"
+        self._pending_backend: str | None = None
+        self._backend_lock = threading.Lock()
         self.tokenizer = AutoTokenizer.from_pretrained("facebook/nllb-200-distilled-600M", cache_dir=str(MODELS_DIR / "hf"))
         self.model = AutoModelForSeq2SeqLM.from_pretrained("facebook/nllb-200-distilled-600M", cache_dir=str(MODELS_DIR / "hf")).to(self.device)
         self.model.generation_config.max_length = None
@@ -254,6 +259,10 @@ class Translator:
         self._context_at = time.monotonic()
 
     def translate(self, text: str, source_lang: str) -> str:
+        self._apply_pending_backend()
+        if self._backend == "opus" and source_lang != "en":
+            # Lehký backend překládá jen EN→CS; ostatní jazyky procházejí bez překladu.
+            return text
         try:
             result = self._generate(text, source_lang)
         except Exception:
@@ -267,20 +276,75 @@ class Translator:
 
     def _generate(self, text: str, source_lang: str) -> str:
         import torch
-        src, _ = NLLB_SOURCES[source_lang]
-        self.tokenizer.src_lang = src
-        ids = self.tokenizer(text.strip(), return_tensors="pt").to(self.device)
         words = max(1, len(text.split()))
         token_limit = 64 if words <= 16 else min(160, 64 + (words - 16) * 3)
         with torch.no_grad():
-            out = self.model.generate(
-                **ids,
-                forced_bos_token_id=self.tokenizer.convert_tokens_to_ids(NLLB_TARGET),
-                max_new_tokens=token_limit,
-                num_beams=1,
-                do_sample=False,
-            )
+            if self._backend == "opus":
+                ids = self.tokenizer(text.strip(), return_tensors="pt").to(self.device)
+                out = self.model.generate(
+                    **ids,
+                    max_new_tokens=token_limit,
+                    num_beams=1,
+                    do_sample=False,
+                )
+            else:
+                src, _ = NLLB_SOURCES[source_lang]
+                self.tokenizer.src_lang = src
+                ids = self.tokenizer(text.strip(), return_tensors="pt").to(self.device)
+                out = self.model.generate(
+                    **ids,
+                    forced_bos_token_id=self.tokenizer.convert_tokens_to_ids(NLLB_TARGET),
+                    max_new_tokens=token_limit,
+                    num_beams=1,
+                    do_sample=False,
+                )
         return self.tokenizer.decode(out[0], skip_special_tokens=True).strip()
+
+    def request_backend(self, backend: str) -> None:
+        """Zapíše požadavek na změnu backendu; provede se v dalším překladu (ve vlákně přepisu)."""
+        with self._backend_lock:
+            self._pending_backend = backend
+
+    def _apply_pending_backend(self) -> None:
+        with self._backend_lock:
+            backend = self._pending_backend
+            self._pending_backend = None
+        if backend is None or backend == self._backend:
+            return
+        self.set_backend(backend)
+
+    def set_backend(self, backend: str) -> None:
+        """Přepne překladový backend (nllb vs opus)."""
+        import gc
+        import torch
+        if backend == self._backend:
+            return
+        self._backend = backend
+        if backend == "opus":
+            self._load_opus()
+        else:
+            self._load_nllb()
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        log.warning("Překladový backend: %s", backend)
+
+    def _load_opus(self) -> None:
+        from pathlib import Path
+        from transformers import AutoModelForSeq2SeqLM, MarianTokenizer
+        folder = MODELS_DIR / "opus-mt-en-cs"
+        if not _opus_ready(folder):
+            print("Stahuji lehký překlad EN→CZ, chvíli to trvá...")
+            download_snapshot(OPUS_REPO, folder, ready=_opus_ready)
+        self.tokenizer = MarianTokenizer.from_pretrained(str(folder))
+        self.model = AutoModelForSeq2SeqLM.from_pretrained(str(folder)).to(self.device)
+        self.model.generation_config.max_length = None
+
+    def _load_nllb(self) -> None:
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+        self.tokenizer = AutoTokenizer.from_pretrained("facebook/nllb-200-distilled-600M", cache_dir=str(MODELS_DIR / "hf"))
+        self.model = AutoModelForSeq2SeqLM.from_pretrained("facebook/nllb-200-distilled-600M", cache_dir=str(MODELS_DIR / "hf")).to(self.device)
+        self.model.generation_config.max_length = None
 
 
 def _add_bin_dir(bin_dir) -> None:
@@ -429,16 +493,25 @@ def _snapshot_ready(dest) -> bool:
     return all((folder / name).is_file() for name in needed)
 
 
+def _opus_ready(folder) -> bool:
+    """Zkontroluje, zda je stažený opus-mt-en-cs (Marian model)."""
+    from pathlib import Path
+    folder = Path(folder)
+    needed = ("config.json", "pytorch_model.bin", "tokenizer_config.json")
+    return all((folder / name).is_file() for name in needed)
+
+
 def _download_error(exc: BaseException) -> bool:
     text = str(exc).casefold()
     return any(mark in text for mark in ("connecterror", "10054", "snapshot", "huggingface", "timed out", "connection"))
 
 
-def download_snapshot(repo_id: str, dest) -> None:
+def download_snapshot(repo_id: str, dest, ready=None) -> None:
     """Stáhne model. Když server spojení shodí, zkusí to znovu a naváže na rozjeté soubory."""
     from pathlib import Path
     folder = Path(dest)
-    if _snapshot_ready(folder):
+    ready = ready or _snapshot_ready
+    if ready(folder):
         return
     folder.mkdir(parents=True, exist_ok=True)
     from huggingface_hub import snapshot_download
@@ -446,7 +519,7 @@ def download_snapshot(repo_id: str, dest) -> None:
     for attempt in range(4):
         try:
             snapshot_download(repo_id, local_dir=str(folder), max_workers=1)
-            if _snapshot_ready(folder):
+            if ready(folder):
                 return
             last_error = RuntimeError(f"V {folder} chybí soubory modelu {repo_id}.")
         except Exception as exc:
@@ -539,7 +612,7 @@ def load_intel_whisper(device: str) -> IntelWhisper:
     return IntelWhisper(pipe)
 
 
-def create_whisper(gpu_only: bool = False) -> tuple[str, object]:
+def create_whisper(gpu_only: bool = False, model_name: str | None = None) -> tuple[str, object]:
     from faster_whisper import WhisperModel
     cpu_threads = max(4, min(8, os.cpu_count() or 4))
     backend = prepare_gpu()
@@ -562,9 +635,15 @@ def create_whisper(gpu_only: bool = False) -> tuple[str, object]:
     if backend in ("cuda", "hip"):
         # Na AMD je v ctranslate2 stejné zařízení cuda. int8 bez cublas na NVIDIA visí, proto se tam nespouští.
         fallback = "int8" if backend == "cuda" else "int8_float16"
-        attempts.extend([(WHISPER_MODEL, "cuda", "float16"), (WHISPER_MODEL, "cuda", fallback)])
+        if model_name:
+            attempts.extend([(model_name, "cuda", "float16"), (model_name, "cuda", fallback)])
+        else:
+            attempts.extend([(WHISPER_MODEL, "cuda", "float16"), (WHISPER_MODEL, "cuda", fallback)])
     if not gpu_only:
-        attempts.append((CPU_WHISPER_MODEL, "cpu", "int8"))
+        if model_name:
+            attempts.append((model_name, "cpu", "int8"))
+        else:
+            attempts.append((CPU_WHISPER_MODEL, "cpu", "int8"))
     for name, device, compute in attempts:
         for attempt in range(3):
             try:
@@ -762,23 +841,29 @@ def echoes_source(translated: str, source: str) -> bool:
 
 
 class RecentCaptions:
-    """Stejný text projde jen poprvé. Další stejná slova se už neukážou."""
+    """Opakování se hlídá jen v okně posledních TŘÍ vět: stejná věta se zahodí,
+   jen když leží uvnitř těchto tří; po třech jiných větách se znovu propustí.
+    Tím se vyloučí falešné 'zastavení překladu' u opakovaného projevu."""
+
+    WINDOW = 3
 
     def __init__(self) -> None:
-        self._seen: set[str] = set()
+        self._recent: deque[str] = deque(maxlen=self.WINDOW)
 
     def accept(self, _start: float, text: str) -> bool:
         key = " ".join(_words(text))
-        if not key or key in self._seen:
+        if not key:
             return False
-        self._seen.add(key)
+        if key in self._recent:
+            return False
+        self._recent.append(key)
         return True
 
 
 class ChunkSeconds:
     """Délka jednoho úseku řeči. Delší úsek dá překladu celou větu."""
 
-    def __init__(self, seconds: int = 2) -> None:
+    def __init__(self, seconds: int = 10) -> None:
         self._seconds = seconds
         self._lock = threading.Lock()
 
@@ -791,13 +876,26 @@ class ChunkSeconds:
             self._seconds = max(1, min(12, int(seconds)))
 
 
-def run_processing(cap, translator, srt, original, lang_arg, model, audio: AudioBuffer, subtitle_queue: queue.Queue, chunk_seconds: ChunkSeconds):
+def run_processing(cap, translator, srt, original, lang_arg, model, audio: AudioBuffer, subtitle_queue: queue.Queue, chunk_seconds: ChunkSeconds, whisper_request: list | None = None, whisper_status: list | None = None):
     origin: float | None = None
     locked_lang = lang_arg if lang_arg in NLLB_SOURCES else None
     heard = RecentCaptions()
     shown_recent = RecentCaptions()
+    current_model = model
+    last_none_source: str | None = None
     try:
         while True:
+            if whisper_request is not None and whisper_request[0] is not None:
+                name = whisper_request[0]
+                whisper_request[0] = None
+                try:
+                    new_label, new_model = create_whisper(gpu_only=False, model_name=None if name == "auto" else name)
+                    current_model = new_model
+                    if whisper_status is not None and len(new_label.split()) > 1:
+                        whisper_status[0] = new_label.split()[1]
+                    log.warning("Přepis: %s", new_label)
+                except Exception as exc:
+                    log.error("Přepnutí přepisu na %s selhalo: %s", name, exc)
             seconds = float(chunk_seconds.get())
             item = audio.pop(seconds, seconds)
             if item is None:
@@ -809,7 +907,7 @@ def run_processing(cap, translator, srt, original, lang_arg, model, audio: Audio
                 origin = first_at
             offset = max(0.0, first_at - origin)
             try:
-                segments, info = model.transcribe(
+                segments, info = current_model.transcribe(
                     chunk,
                     language=locked_lang,
                     beam_size=1,
@@ -831,6 +929,9 @@ def run_processing(cap, translator, srt, original, lang_arg, model, audio: Audio
                     log.warning("Jazyk přepisu: %s", locked_lang)
             detected = (locked_lang or (info.language or "")).lower()
             source = detected if detected in NLLB_SOURCES else None
+            if source is None and detected != last_none_source:
+                last_none_source = detected
+                log.warning("Jazyk '%s' není v seznamu (en, de, fr, es, it, pl, zh, ja) — překlad se přeskakuje, titulek zůstane v originále.", detected or "(prázdný)")
             chunk_end = offset + len(chunk) / TARGET_RATE
             for seg in segments:
                 text = collapse_repeated_words((seg.text or "").strip())
@@ -849,7 +950,11 @@ def run_processing(cap, translator, srt, original, lang_arg, model, audio: Audio
                     shown = text
                 else:
                     try:
+                        t0 = time.monotonic()
                         shown = translator.translate(text, source) or text
+                        took = time.monotonic() - t0
+                        if took >= 2.0:
+                            log.warning("Překlad trval %.1f s (%s): %s", took, translator._backend, text[:60])
                     except Exception as exc:
                         log.error("Překlad selhal: %s", exc)
                         continue
@@ -1028,7 +1133,12 @@ class CzechReader:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    try:
+        handlers.append(logging.FileHandler(PROJECT_ROOT / "titulky.log", encoding="utf-8"))
+    except OSError:
+        pass
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S", handlers=handlers)
     if sys.platform != "win32":
         raise SystemExit("Windows only.")
     print(f"Python {sys.version.split()[0]}  {sys.executable}")
@@ -1050,6 +1160,8 @@ def main() -> None:
     label, model = create_whisper(gpu_only=False)
     print(label)
     translator = Translator()
+    whisper_status: list = [label.split()[1] if len(label.split()) > 1 else label]
+    log.warning("Beží: Překlad NLLB · %s", label)
 
     overlay = SubtitleOverlay()
     overlay.show_intro()
@@ -1067,6 +1179,17 @@ def main() -> None:
     reader = CzechReader(cap, on_frame, overlay)
     overlay.set_on_read_toggle(reader.toggle)
 
+    def on_translation_change(key: str) -> None:
+        translator.request_backend(key)
+
+    whisper_request: list = [None]
+
+    def on_whisper_change(name: str) -> None:
+        whisper_request[0] = name
+
+    overlay.set_on_translation(on_translation_change)
+    overlay.set_on_whisper(on_whisper_change)
+
     srt = SrtWriter(SRT_PATH)
     original = SrtWriter(ORIGINAL_SRT_PATH)
     print(f"Titulky se ukládají do {SRT_PATH}")
@@ -1076,10 +1199,20 @@ def main() -> None:
 
     proc_thread = threading.Thread(
         target=run_processing,
-        args=(cap, translator, srt, original, args.lang, model, audio, subtitle_queue, chunk_seconds),
+        args=(cap, translator, srt, original, args.lang, model, audio, subtitle_queue, chunk_seconds, whisper_request, whisper_status),
         daemon=True,
     )
     proc_thread.start()
+
+    def update_status():
+        try:
+            t = "Lehký EN→CZ" if translator._backend == "opus" else "NLLB (vše)"
+            overlay.set_status(f"Překlad: {t} · Whisper: {whisper_status[0]}")
+        except Exception:
+            pass
+        overlay.root.after(2000, update_status)
+
+    overlay.root.after(500, update_status)
 
     def update_overlay():
         try:

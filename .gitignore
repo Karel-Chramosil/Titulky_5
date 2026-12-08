@@ -9,3 +9,7 @@ src/muj_projekt/models/
 # Průběžný záznam z posledního poslechu.
 titulky.srt
 original.srt
+titulky.log
+
+# Jednorázové diagnostické výpisy (detekce HW).
+razd.el

@@ -18,7 +18,13 @@ if errorlevel 1 (
 
 echo Rozlisuji pocitac...
 set "HW=INTEL"
-for /f "usebackq delims=" %%P in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0rozpoznat.ps1"`) do set "HW=%%P"
+set "RAMGB=0"
+for /f "usebackq tokens=1,2" %%P in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0rozpoznat.ps1"`) do (
+  set "HW=%%P"
+  set "RAMGB=%%Q"
+)
+if not defined RAMGB set "RAMGB=0"
+if %RAMGB% GTR 0 if %RAMGB% LSS 12 echo Pozor: RAM %RAMGB% GB - drive lehci modely: Preklad "Lehy EN-CZ", Prepis "small" nebo "base".
 
 if not exist .venv\Scripts\python.exe (
   echo Vytvarim prostredi .venv, Python 3.12.2

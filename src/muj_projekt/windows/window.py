@@ -1,9 +1,10 @@
 import ctypes
 import os
+import time
 import tkinter as tk
 from pathlib import Path
 
-from ..config import PROJECT_ROOT
+from ..config import PROJECT_ROOT, TRANSLATION_CHOICES, WHISPER_CHOICES
 
 
 def enable_dpi() -> None:
@@ -44,9 +45,12 @@ class SubtitleOverlay:
         self._line_px = tkfont.Font(self.root, font=self.font).metrics("linespace")
 
         self.width = screen_width // 3 + 500
-        # Dva úvodní řádky musejí být nad sebou. Na vysokém DPI je písmo vyšší než původní mezera.
+        self._screen_h = screen_height
+        # Start s rezervou tří řádků; delší věty okno dorostou (_ensure_height).
+        # Okno je průhledné a click-through, takže růst je neviditelný a neblokuje.
+        # Spodní hrana zůstává přilepená (y = screen_h - height - 120).
         intro_gap = 12
-        self.height = max(210, self._line_px * 2 + intro_gap + 8 + self.outline_px)
+        self.height = max(210, self._line_px * 3 + intro_gap + 8 + self.outline_px)
         self.x = (screen_width - self.width) // 2
         self.y = screen_height - self.height - 120
         self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
@@ -59,10 +63,22 @@ class SubtitleOverlay:
         self._on_speed = None
         self._volume = 55
         self._on_volume = None
-        self._length = 2
+        self._length = 10
         self._on_length = None
+        self._translation = "nllb"
+        self._on_translation = None
+        self._whisper_model = "auto"
+        self._on_whisper = None
         self._intro = False
         self._pending_text = ""
+        # Zpoždění jen pro třířádkové věty (jen když Délka konverzace >= 5 s).
+        self._current_text = ""
+        self._current_lines = 0
+        self._shown_at = 0.0
+        self._hold_job = None
+        self._hold_pending = ""
+        self._min_hold_s = 2.5
+        self._hold_min_chunk = 5
         self._build_gear()
         self._build_menu()
         self._click_through()
@@ -139,7 +155,31 @@ class SubtitleOverlay:
             if text:
                 self._pending_text = text
             return
+        if (
+            text
+            and self._length >= self._hold_min_chunk
+            and self._current_lines >= 3
+        ):
+            # Zpoždění platí jen pro třířádkové věty: dokud aktuální
+            # třířádková věta drží méně než _min_hold_s, nová počká.
+            # Jednořádkové a dvouřádkové se zobrazí okamžitě.
+            held = time.monotonic() - self._shown_at
+            if held < self._min_hold_s and text != self._current_text:
+                self._hold_pending = text
+                if self._hold_job is None:
+                    self._hold_job = self.root.after(
+                        int((self._min_hold_s - held) * 1000), self._flush_hold
+                    )
+                return
         self._render_caption(text)
+
+    def _flush_hold(self) -> None:
+        """Po uplynutí minima ukáže nejnovější očekávající věta."""
+        self._hold_job = None
+        text = self._hold_pending
+        self._hold_pending = ""
+        if text:
+            self._render_caption(text)
 
     def show_intro(self) -> None:
         self._intro = True
@@ -162,10 +202,47 @@ class SubtitleOverlay:
         self._draw_line("softrobot.cz", x, red_y, "#ff2a2a")
 
     def _render_caption(self, text: str) -> None:
+        self._current_text = text or ""
+        self._shown_at = time.monotonic()
         self.canvas.delete("all")
         if not text:
+            self._current_lines = 0
             return
         self._draw_line(text, self.width // 2, self.height - 8, "white")
+        self._current_lines = self._count_rendered_lines()
+        if self._ensure_height(self._current_lines):
+            # Okno dorostlo — překreslit ve výšce, text je dole, pozice se nemění.
+            self.canvas.delete("all")
+            self._draw_line(text, self.width // 2, self.height - 8, "white")
+
+    def _count_rendered_lines(self) -> int:
+        """Počet řádků rozbaleného titulku — měřeno z canvasu, přesně jak se kreslí."""
+        try:
+            items = self.canvas.find_all()
+            if not items:
+                return 0
+            bbox = self.canvas.bbox(items[-1])
+            if not bbox:
+                return 0
+            return max(1, round((bbox[3] - bbox[1]) / self._line_px))
+        except tk.TclError:
+            return 0
+
+    def _ensure_height(self, lines: int) -> bool:
+        """Doroste-li text nad výšku okna, zvětší okno (jen nahoru, nikdy nesmrštovat).
+
+        Okno je průhledné a click-through — vyšší oblast je neviditelná a
+        neprotří klikání. Spodní hrana zůstává na stejném místě, takže se
+        text, kolečko i nabídka na obrazovce neposunou."""
+        if lines <= 0:
+            return False
+        needed = max(210, int(self._line_px * lines) + 12 + 8 + self.outline_px)
+        if needed <= self.height:
+            return False
+        self.height = needed
+        self.y = self._screen_h - self.height - 120
+        self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
+        return True
 
     def _draw_line(self, text: str, x: int, y: int, fill: str) -> None:
         wrap = max(200, self.width - 40)
@@ -274,6 +351,7 @@ class SubtitleOverlay:
             "plus": self._plus_raster(minus),
             "ear": self._icon_raster(folder / "ear.png", (26, 23, 51, 58), icon_size),
         }
+        self._build_status()
         rows = [
             self._menu_row("x", "Ukončit", self.quit_app),
             self._menu_row("minus", "Skrýt", self.toggle_visibility),
@@ -284,6 +362,8 @@ class SubtitleOverlay:
         self._menu_rows = tuple(rows)
         self._build_speeds()
         self._build_length()
+        self._build_translation()
+        self._build_whisper()
         self.menu.update_idletasks()
         self.menu_w = max(210, self.menu.winfo_reqwidth())
         self.menu_h = max(180, self.menu.winfo_reqheight())
@@ -422,7 +502,7 @@ class SubtitleOverlay:
         row.pack(fill="x")
         self._length_down = self._arrow_chip(row, "down", lambda: self._step_length(-1))
         self._length_value = tk.Label(
-            row, text="2 s", font=("Segoe UI", 11), fg="white", bg="#1e1e1e", width=5,
+            row, text="10 s", font=("Segoe UI", 11), fg="white", bg="#1e1e1e", width=5,
         )
         self._length_value.pack(side="left", padx=6)
         self._length_up = self._arrow_chip(row, "up", lambda: self._step_length(1))
@@ -462,6 +542,94 @@ class SubtitleOverlay:
             active = self._length != limit
             chip.configure(bg="#2a2a2a")
             chip.itemconfigure(chip.arrow, fill="white" if active else "#666666")
+
+    def _build_status(self) -> None:
+        """Stádek nabídky ukazuje, které modely skutečně běží."""
+        box = tk.Frame(self.menu, bg="#1e1e1e")
+        box.pack(fill="x", padx=8, pady=(6, 2))
+        self._status_label = tk.Label(
+            box, text="", font=("Segoe UI", 9), fg="#9e9e9e", bg="#1e1e1e", anchor="w",
+        )
+        self._status_label.pack(fill="x")
+
+    def set_status(self, text: str) -> None:
+        try:
+            self._status_label.configure(text=text)
+        except tk.TclError:
+            pass
+
+    def _build_translation(self) -> None:
+        """Výběr překladu: NLLB (vše) vs. lehký opus-mt-en-cs pro slabší PC."""
+        box = tk.Frame(self.menu, bg="#1e1e1e")
+        box.pack(fill="x", padx=8, pady=(0, 8))
+        tk.Label(
+            box, text="Překlad", font=("Segoe UI", 10),
+            fg="#d0d0d0", bg="#1e1e1e", anchor="w",
+        ).pack(fill="x", pady=(2, 4))
+        row = tk.Frame(box, bg="#1e1e1e")
+        row.pack(fill="x")
+        self._translation_buttons: dict[str, tk.Label] = {}
+        for key, label in TRANSLATION_CHOICES:
+            button = tk.Label(
+                row, text=label, font=("Segoe UI", 10), fg="white", bg="#2a2a2a",
+                padx=6, pady=3, cursor="hand2",
+            )
+            button.pack(side="left", padx=(0, 4))
+            button.bind("<Button-1>", lambda _event, name=key: self.set_translation(name))
+            self._translation_buttons[key] = button
+        self._paint_translation()
+
+    def set_translation(self, key: str) -> None:
+        if key == self._translation:
+            return
+        self._translation = key
+        self._paint_translation()
+        if self._on_translation is not None:
+            self._on_translation(key)
+
+    def _paint_translation(self) -> None:
+        for key, button in self._translation_buttons.items():
+            button.configure(bg="#1565c0" if key == self._translation else "#2a2a2a")
+
+    def set_on_translation(self, callback) -> None:
+        self._on_translation = callback
+
+    def _build_whisper(self) -> None:
+        """Výběr přepisu (Whisper): auto nebo konkrétní velikost modelu."""
+        box = tk.Frame(self.menu, bg="#1e1e1e")
+        box.pack(fill="x", padx=8, pady=(0, 8))
+        tk.Label(
+            box, text="Přepis hovoru", font=("Segoe UI", 10),
+            fg="#d0d0d0", bg="#1e1e1e", anchor="w",
+        ).pack(fill="x", pady=(2, 4))
+        row = tk.Frame(box, bg="#1e1e1e")
+        row.pack(fill="x")
+        self._whisper_buttons: dict[str, tk.Label] = {}
+        for name in WHISPER_CHOICES:
+            label = "Auto" if name == "auto" else name
+            button = tk.Label(
+                row, text=label, font=("Segoe UI", 9), fg="white", bg="#2a2a2a",
+                padx=5, pady=3, cursor="hand2",
+            )
+            button.pack(side="left", padx=(0, 3))
+            button.bind("<Button-1>", lambda _event, n=name: self.set_whisper_model(n))
+            self._whisper_buttons[name] = button
+        self._paint_whisper()
+
+    def set_whisper_model(self, name: str) -> None:
+        if name == self._whisper_model:
+            return
+        self._whisper_model = name
+        self._paint_whisper()
+        if self._on_whisper is not None:
+            self._on_whisper(name)
+
+    def _paint_whisper(self) -> None:
+        for name, button in self._whisper_buttons.items():
+            button.configure(bg="#1565c0" if name == self._whisper_model else "#2a2a2a")
+
+    def set_on_whisper(self, callback) -> None:
+        self._on_whisper = callback
 
     def _draw_menu_icon(self, canvas: tk.Canvas, kind: str) -> None:
         canvas.delete("all")

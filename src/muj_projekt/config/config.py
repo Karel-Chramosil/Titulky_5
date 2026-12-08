@@ -24,3 +24,14 @@ NLLB_SOURCES = {
     "zh": ("zho_Hans", "čínština"),
     "ja": ("jpn_Jpan", "japonština"),
 }
+
+# Výběr překladu v nabídce kolečka: (klíč, popisek).
+# nllb = NLLB-200, všechny jazyky, nejtěžší. opus = opus-mt-en-cs, jen EN→CS, lehký pro slabší PC.
+TRANSLATION_CHOICES = (
+    ("nllb", "NLLB (vše)"),
+    ("opus", "Lehký EN→CZ"),
+)
+OPUS_REPO = "Helsinki-NLP/opus-mt-en-cs"
+
+# Výběr přepisu (Whisper) v nabídce kolečka. "auto" = podle hardwarového profilu.
+WHISPER_CHOICES = ("auto", "large-v3", "small", "base", "tiny")

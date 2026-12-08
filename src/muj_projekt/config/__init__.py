@@ -4,11 +4,14 @@ from .config import (
     MODELS_DIR,
     NLLB_SOURCES,
     NLLB_TARGET,
+    OPUS_REPO,
     ORIGINAL_SRT_PATH,
     PACKAGE_DIR,
     PROJECT_ROOT,
     SRT_PATH,
     TARGET_RATE,
+    TRANSLATION_CHOICES,
+    WHISPER_CHOICES,
     WHISPER_MODEL,
 )
 
@@ -18,10 +21,13 @@ __all__ = [
     "MODELS_DIR",
     "NLLB_SOURCES",
     "NLLB_TARGET",
+    "OPUS_REPO",
     "ORIGINAL_SRT_PATH",
     "PACKAGE_DIR",
     "PROJECT_ROOT",
     "SRT_PATH",
     "TARGET_RATE",
+    "TRANSLATION_CHOICES",
+    "WHISPER_CHOICES",
     "WHISPER_MODEL",
 ]

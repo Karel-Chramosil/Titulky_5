@@ -1,0 +1,25 @@
+Help_překlady_rychlé
+
+☤ Hermes
+Torch/transformers tady není, tak jsem to nechal bez lokálního benchmarku (cíl je starší PC, takže čísla z tohoto stroje by stejně nevystihovala). Výzkum ale mám dostatečný — tady jsou konkrétní možnosti seřazené podle tvého kritéria (nejrychlejší + nejmenší, CPU):
+
+1. Vítěz pro tvůj účel: Helsinki-NLP/opus-mt-en-cs (MarianMT)
+- Dedikovaný pár en→cs, ~75M parametrů (6 encoder + 6 decoder vrstev, d_model 512). Velikost: ~300 MB fp32, ~150 MB fp16, přes CTranslate2 int8 jen ~75–90 MB.
+- Rychlost na CPU: Marian je na krátké věty bleskový — přes CTranslate2 int8 desítky ms i na starém hardware; i plain transformers dává ~0,1–0,5 s na větu. Žádná LLM režie, žádný autoregressive decoding přes dlouhé outputy.
+- Kvalita: pro běžné krátké věty solidní (dedikovaný pár = nejlepší poměr kvalita/velikost), ale umí být doslovný/tuhý a nevidí kontext mezi větami (max 512 tokenů).
+- Odkaz: https://huggingface.co/Helsinki-NLP/opus-mt-en-cs
+- Pozor verze transformers v5 už nepodporuje pipeline type "translation" — buď pip install "transformers<5.0.0", nebo načti přímo AutoModelForSeq2SeqLM (obě varianty jsou na model card).
+
+2. Quality upgrade, stále malé: Qwen3-0.6B + české varianta
+- Qwen/Qwen3-0.6B-GGUF (Q4_K_M ~400 MB) umí 100+ jazyků včetně češtiny; běží v llama.cpp i na starém CPU (~10–30 tok/s → krátká věta 1–3 s). Plynulejší/přirozenější čeština než Marian, zvládne instrukce a kontext.
+- Přesně pro tebe existují vystřižené varianty: alphaedge-ai/Qwen3-0.6B-ces-16384 (o 36,9 % menší — zmenšená vocab size pro češtinu) a -ces-32768 (o 32,5 % menší). Menší embedding tabulka = ještě nižší nároky na RAM.
+- Odkazy: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF , https://huggingface.co/alphaedge-ai/Qwen3-0.6B-ces-16384
+
+3. Jen pokud bys potřeboval víc jazyků najednou: NLLB-200 distilled 600M
+- 200 jazyků včetně cs; GGUF f16 1,24 GB / q8emb 1,0 GB. CPU: ~2–6 s na větu (llama.cpp), přes malaga engine 835 ms/věta na 32 jádrech. Větší a pomalejší než 1+2 — pro tvůj use case ho nedoporučuji, pokud nepotřebuješ exotické jazyky.
+
+Co nedávat: Nemotron Bolt E2B (4 GB GGUF) — na starém CPU pomalý a čeština není mezi post-training focus jazyky („parity not guaranteed").
+
+Doporučená cesta: stáhni opus-mt-en-cs a otestuj na svých větách; pokud ti přijde doslovná/stylově tuhá, vyzkoušej Qwen3-0.6B-ces-16384 přes llama.cpp. Pro absolutní minimum na starém PC: opus-mt přes CTranslate2 int8 (~75 MB model, desítky ms/věta i na CPU bez AVX2).
+
+Chceš, abych ti připravil startovací skript (CTranslate2 int8 varianta) pro testování na starém PC?
