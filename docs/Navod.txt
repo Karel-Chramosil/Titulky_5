@@ -85,7 +85,7 @@ Vpravo od titulků je ozubené kolečko. Kliknutí otevře nabídku.
     Rychlost čtení       0,8×  1×  1,3×  1,6×
     Délka konverzace     šipka dolů a nahoru, po jedné sekundě
 
-Po startu je rychlost čtení 1,3× a délka konverzace 2 sekundy.
+Po startu je rychlost čtení 1,3× a délka konverzace 10 sekund.
 Délka jde od 1 do 12 sekund. Na 1 s je šipka dolů neaktivní,
 na 12 s je neaktivní šipka nahoru.
 
@@ -106,16 +106,17 @@ poslouchá originál z kabelu, takže se neztratí.
 
 Vypnutí Číst CZ, nebo ukončení programu, vrátí zvuk do reproduktorů.
 
-Je potřeba nainstalovaný VB-Audio Virtual Cable a ve Windows
-český hlas Jakub. Při rychlé angličtině čtení nemusí stačit tempu,
-protože česká věta je delší než původní. Titulky na obrazovce
-přitom běží dál.
+VB-Audio Virtual Cable instaluje spustit.bat automaticky, když chybí
+(vyžádá potvrzení UAC). Dále je potřeba český hlas Jakub. Při rychlé
+angličtině čtení nemusí stačit tempu, protože česká věta je delší než
+původní. Titulky na obrazovce přitom běží dál.
 
 
 Soubory
 -------
     spustit.bat              spuštění a instalace
     rozpoznat.ps1            rozpoznání počítače
+    instalovat_kabel.ps1     virtuální kabel VB-Audio pro čtení CZ
     requirements.txt         společné knihovny
     requirements-cuda.txt    CUDA knihovny, jen pro NVIDIA
     titulky.srt              český překlad, po startu se maže

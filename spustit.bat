@@ -26,6 +26,10 @@ for /f "usebackq tokens=1,2" %%P in (`powershell -NoProfile -ExecutionPolicy Byp
 if not defined RAMGB set "RAMGB=0"
 if %RAMGB% GTR 0 if %RAMGB% LSS 12 echo Pozor: RAM %RAMGB% GB - drive lehci modely: Preklad "Lehy EN-CZ", Prepis "small" nebo "base".
 
+echo Kontroluji virtualni kabel (VB-Audio)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalovat_kabel.ps1"
+if errorlevel 1 echo Pozor: VB-Audio Virtual Cable se nepodarilo nainstalovat - cteni titulku muze byt problem. https://vb-audio.com/Cable/
+
 if not exist .venv\Scripts\python.exe (
   echo Vytvarim prostredi .venv, Python 3.12.2
   uv venv --python 3.12.2

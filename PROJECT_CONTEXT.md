@@ -18,11 +18,11 @@ Lehký překlad vyžaduje `sentencepiece` (přidáno do requirements.txt; Marian
 ## Diagnostika běhu (který model, proč se překlad zastaví)
 
 - **Stádek v nabídce kolečka** (nahoře, šedým písmem): `Překlad: … · Whisper: …`. Ukazuje, který překladový backend a jakou velikost Whisper má právě na věty. Obnovuje se každé 2 s, takže po přepnutí v nabídce vidíš, co skutečně běží.
-- **Soubor `titulky.log`** vedle `spustit.bat` (v kořeni projektu): sem se kromě konzole zapisují všechny `WARNING`/`ERROR`. Konzole se po startu minimalizuje, takže log je jediné trvalé证据, co se v programu děje.
+- **Soubor `titulky.log`** vedle `spustit.bat` (v kořeni projektu): sem se kromě konzole zapisují všechny `WARNING`/`ERROR`. Konzole se po startu minimalizuje, takže log je jediná trvalá zpráva o tom, co se v programu děje.
 - **Překlad nad 2 s** se loguje jako `Překlad trval X,X s (backend): …`. Pokud se překlad „zastaví" právě u dlouhé/opakované věty, uvidíš tu, že generování zabralo sekundy (NLLB na CPU u dlouhého vstupu umí zpomalit; `maybe_reset` maže dočasný stav po 300 s).
 - **Důvody, proč se něco nepřeloží**, jsou v logu pojmenované: `Přeskočeno opakování` (deduplikace `RecentCaptions` — stejný text projde jen poprvé), `Přeskočen přelud přepisu` (Whisper halucinace/ticha), `Překlad zůstal v originále` (echo check), `Překlad selhal`, `Přepis selhal`.
 
-Když uživatel hlásí „po určité době se překlad zastaví a přeloží se až jiná věta", první krok je otevřít `titulky.log` a podílet se, který z těchto záznamů v tom čase přibývá — podle toho teprve zasahovat (deduplikace, reset kontextu, nebo výkon překladu), neměnit naslepo.
+Když uživatel hlásí „po určité době se překlad zastaví a přeloží se až jiná věta", první krok je otevřít `titulky.log` a podívat se, který z těchto záznamů v tom čase přibývá — podle toho teprve zasahovat (deduplikace, reset kontextu, nebo výkon překladu), neměnit naslepo.
 
 ## Spuštění
 
@@ -30,7 +30,7 @@ Když uživatel hlásí „po určité době se překlad zastaví a přeloží s
 spustit.bat
 ```
 
-Dávka přepne UTF-8, případně doinstaluje uv, založí `.venv`, rozpozná počítač, nainstaluje balíky a spustí:
+Dávka přepne UTF-8, případně doinstaluje uv, založí `.venv`, rozpozná počítač, zkontroluje VB-Audio Virtual Cable + modul AudioDeviceCmdlets (`instalovat_kabel.ps1`, bez nichž „Číst CZ" nejde), nainstaluje balíky a spustí:
 
 ```
 set PYTHONPATH=src
@@ -142,7 +142,7 @@ Ikony kolečka, ucha, křížku a pomlčky jsou výřezy z PNG v `windows\`. Poz
 
 Zapnutí Číst CZ:
 
-1. `switch_to_cable()` uloží současné reproduktory a výchozí přehrávání Windows přepne na `CABLE In 16 Ch`. Originál z reproduktorů zmizí. Je potřeba VB-Audio Virtual Cable a modul PowerShellu AudioDeviceCmdlets.
+1. `switch_to_cable()` uloží současné reproduktory a výchozí přehrávání Windows přepne na `CABLE In 16 Ch`. Originál z reproduktorů zmizí. VB-Audio Virtual Cable (zařízení `CABLE In 16 Ch` / `CABLE Output`) i modul PowerShellu AudioDeviceCmdlets instaluje `instalovat_kabel.ps1` automaticky — kabel se stahuje z oficiálního balíčku `VBCABLE_Driver_PackNN.zip` na `download.vb-audio.com/Download_CABLE/` (setup `VBCABLE_Setup_x64.exe` vyžaduje UAC), modul z PSGallery (`Install-Module -Scope CurrentUser`). Winget VB-CABLE nenabízí.
 2. Smyčka se přepne na loopback `CABLE In 16 Ch`, aby překlad dál slyšel originál.
 3. Český hlas se přehraje přes WASAPI do `Reproduktory (Realtek USB Audio)`, ne do kabelu. Jinak by se hlas nahrál znovu.
 4. Vypnutí nebo konec programu zavolá `restore_playback()` a vrátí smyčku na reproduktory.
