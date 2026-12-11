@@ -33,7 +33,10 @@ Poklepejte na spustit.bat.
 
 Dávka před instalací pozná počítač, připraví prostředí uv
 a program spustí. Terminál se po startu schová do hlavního panelu.
-Obnovíte ho odtud. Ukončení je Ctrl+C v tom okně.
+Obnovíte ho odtud. Ukončení je Ctrl+C v tom okně, nebo položka
+Ukončit v nabídce kolečka — ta navíc uvolní načtené modely
+z paměti (Whisper i překladový model), takže python.exe
+okamžitě zmizí z procesů.
 
 Nové prostředí se zakládá s Pythonem 3.12.2. Už hotové prostředí
 se při dalším spuštění nepřepisuje.
@@ -77,13 +80,44 @@ Ovládání v okně
 ---------------
 Vpravo od titulků je ozubené kolečko. Kliknutí otevře nabídku.
 
-    Ukončit              zavře program
+    Ukončit              zavře program a uvolní modely z paměti
     Skrýt                schová titulky, přepis dál běží
     Zobrazit             titulky znovu ukáže
     Číst CZ              čte české titulky nahlas
     Váš dar              otevře docs\dar.pdf
     Rychlost čtení       0,8×  1×  1,3×  1,6×
     Délka konverzace     šipka dolů a nahoru, po jedné sekundě
+    Překlad              NLLB (vše) / Lehký EN→CZ
+    Přepis hovoru        Auto / large-v3 / small / base / tiny
+
+Překlad volí model překladu:
+    NLLB (vše)      všechny jazyky do češtiny, nejtěžší
+    Lehký EN→CZ     jen angličtinu do češtiny, pro slabší PC
+
+Přepis hovoru volí velikost Whisperu:
+    Auto             podle hardwaru (doporučeno)
+    large-v3         nejpřesnější, nejtěžší
+    small            lehčí, o něco méně přesný
+    base, tiny       nejlehčí, nejméně přesný
+
+V nabídce je nahoře stavový řádek s aktuálním výběrem,
+třeba: Překlad: NLLB (vše) · Whisper: large-v3
+
+Jak probíhá překlad
+-------------------
+Překlad je simultánní, po větách. Program naslouchá po úsecích
+o délce konverzace (výchozně 10 sekund), každých X sekund přepíše
+co slyšel a přeloží to. Věta se tedy ukáže, jakmile je přeložený
+celý úsek. Každý úsek se překládá zvlášť, bez kontextu předchozích,
+proto může být překlad o něco volnější než tlumočený.
+
+Tři tečky za větou (věta...) znamenají, že věta pokračuje
+v dalším řádku. Stává se to, když:
+  - úsek skončí uprostřed věty (hranice délky konverzace),
+  - mluvčí udělal pauzu uprostřed věty,
+  - mluvčí větu nedokončil nebo ho přeruší.
+Pokračování věty najdete v dalších řádcích titulků. Není to
+chyba překladu, ale důsledek dělení zvuku na úseky.
 
 Po startu je rychlost čtení 1,3× a délka konverzace 10 sekund.
 Délka jde od 1 do 12 sekund. Na 1 s je šipka dolů neaktivní,
