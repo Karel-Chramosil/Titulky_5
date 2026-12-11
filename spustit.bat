@@ -49,6 +49,20 @@ echo Instaluji spolecne zavislosti...
 uv pip install -r requirements.txt --python .venv\Scripts\python.exe
 if errorlevel 1 goto fail
 
+.venv\Scripts\python.exe -c "import numpy" 1>nul 2>nul
+if errorlevel 1 (
+  echo NumPy je poskozene, preinstaluji...
+  uv pip install --reinstall "numpy>=1.26" --python .venv\Scripts\python.exe
+  if errorlevel 1 goto fail
+)
+
+.venv\Scripts\python.exe -c "import filelock; from huggingface_hub import snapshot_download" 1>nul 2>nul
+if errorlevel 1 (
+  echo filelock je poskozeny, preinstaluji...
+  uv pip install --reinstall --no-deps filelock --python .venv\Scripts\python.exe
+  if errorlevel 1 goto fail
+)
+
 .venv\Scripts\python.exe -c "import torch" 1>nul 2>nul
 if errorlevel 1 (
   echo Instaluji PyTorch pro procesor...
@@ -74,6 +88,15 @@ if /I "%HW%"=="INTEL_AI" (
 )
 
 set KMP_DUPLICATE_LIB_OK=TRUE
+
+if /I not "%HW%"=="AMD" (
+  .venv\Scripts\python.exe -c "import ctranslate2" 1>nul 2>nul
+  if errorlevel 1 (
+    echo CTranslate2 nejde nacist, preinstaluji verzi pro procesor...
+    uv pip install --reinstall --no-deps ctranslate2 --python .venv\Scripts\python.exe
+    if errorlevel 1 goto fail
+  )
+)
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0zastupce.ps1"
 
