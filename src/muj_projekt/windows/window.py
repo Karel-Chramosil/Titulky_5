@@ -69,6 +69,7 @@ class SubtitleOverlay:
         self._on_translation = None
         self._whisper_model = "auto"
         self._on_whisper = None
+        self._on_quit = None
         self._intro = False
         self._pending_text = ""
         # Zpoždění jen pro třířádkové věty (jen když Délka konverzace >= 5 s).
@@ -84,6 +85,8 @@ class SubtitleOverlay:
         self._click_through()
         self._make_clickable(self.gear)
         self._keep_controls_on_top()
+        # Alt+F4 / křížek okna má stejný účinek jako nabídka „Ukončit".
+        self.root.protocol("WM_DELETE_WINDOW", self.quit_app)
 
     def _hwnd(self, widget) -> int:
         user32 = ctypes.windll.user32
@@ -730,7 +733,12 @@ class SubtitleOverlay:
 
     def quit_app(self) -> None:
         self._close_menu()
+        if self._on_quit is not None:
+            self._on_quit()
         self.root.quit()
+
+    def set_on_quit(self, callback) -> None:
+        self._on_quit = callback
 
     def close(self):
         for window in (getattr(self, "menu", None), getattr(self, "gear", None), self.root):

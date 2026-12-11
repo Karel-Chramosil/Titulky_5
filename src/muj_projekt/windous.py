@@ -876,7 +876,44 @@ class ChunkSeconds:
             self._seconds = max(1, min(12, int(seconds)))
 
 
-def run_processing(cap, translator, srt, original, lang_arg, model, audio: AudioBuffer, subtitle_queue: queue.Queue, chunk_seconds: ChunkSeconds, whisper_request: list | None = None, whisper_status: list | None = None):
+def release_models(whisper_model, translator) -> None:
+    """Uvolní načtené modely z paměti při ukončení (křížem v nabídce).
+
+    Smaže reference na Whisper (faster-whisper/OpenVINO) a překladový model
+    (NLLB/opus v PyTorch), projeví to gc a u CUDA also vyprázdní cache.
+    """
+    import gc
+    for holder, attr in ((translator, "model"), (translator, "tokenizer")):
+        if holder is not None:
+            try:
+                setattr(holder, attr, None)
+            except Exception:
+                pass
+    if whisper_model is not None:
+        pipe = getattr(whisper_model, "_pipe", None)
+        if pipe is not None:
+            try:
+                whisper_model._pipe = None
+            except Exception:
+                pass
+        inner = getattr(whisper_model, "model", None)
+        if inner is not None:
+            try:
+                whisper_model.model = None
+            except Exception:
+                pass
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+    gc.collect()
+    log.warning("Modely uvolněny z paměti.")
+
+
+def run_processing(cap, translator, srt, original, lang_arg, model, audio: AudioBuffer, subtitle_queue: queue.Queue, chunk_seconds: ChunkSeconds, whisper_request: list | None = None, whisper_status: list | None = None, stop_event: threading.Event | None = None):
     origin: float | None = None
     locked_lang = lang_arg if lang_arg in NLLB_SOURCES else None
     heard = RecentCaptions()
@@ -885,6 +922,8 @@ def run_processing(cap, translator, srt, original, lang_arg, model, audio: Audio
     last_none_source: str | None = None
     try:
         while True:
+            if stop_event is not None and stop_event.is_set():
+                break
             if whisper_request is not None and whisper_request[0] is not None:
                 name = whisper_request[0]
                 whisper_request[0] = None
@@ -1147,6 +1186,7 @@ def main() -> None:
     parser.add_argument("--lang", choices=sorted(NLLB_SOURCES), default=None)
     args = parser.parse_args()
 
+    stop_event = threading.Event()
     cap = AudioCapture()
     if cap.error or not cap.devices:
         raise SystemExit(cap.error or "No devices.")
@@ -1164,6 +1204,7 @@ def main() -> None:
     log.warning("Beží: Překlad NLLB · %s", label)
 
     overlay = SubtitleOverlay()
+    overlay.set_on_quit(stop_event.set)
     overlay.show_intro()
     audio = AudioBuffer(max_seconds=30.0)
     chunk_seconds = ChunkSeconds()
@@ -1199,7 +1240,7 @@ def main() -> None:
 
     proc_thread = threading.Thread(
         target=run_processing,
-        args=(cap, translator, srt, original, args.lang, model, audio, subtitle_queue, chunk_seconds, whisper_request, whisper_status),
+        args=(cap, translator, srt, original, args.lang, model, audio, subtitle_queue, chunk_seconds, whisper_request, whisper_status, stop_event),
         daemon=True,
     )
     proc_thread.start()
